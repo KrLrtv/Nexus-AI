@@ -72,9 +72,9 @@ public final class MainActivity extends Activity {
         LinearLayout options=card(); label(options,"2. Настройка кнопки",19,TEXT,Typeface.BOLD);
         slider(options,"Диаметр","size",36,160,prefs.size()," dp");
         slider(options,"Непрозрачность","opacity",15,90,prefs.opacity()," %");
-        slider(options,"Частота","cps",1,30,prefs.cps()," нажатий/с");
+        slider(options,"Интервал между нажатиями","interval_ms",10,1000,prefs.intervalMs()," мс");
         slider(options,"Лимит одного удержания","limit",5,60,prefs.limit()," с");
-        label(options,"Частота — заданная, не гарантированная. Фактическая скорость зависит от Android и приложения.",12,MUTED,Typeface.NORMAL);
+        label(options,"10 мс — до 100 нажатий/с. Фактическая скорость зависит от Android и приложения.",12,MUTED,Typeface.NORMAL);
         button(root,"Показать кнопку",true,v -> requestShow());
         button(root,"Проверить на счётчике",false,v -> startActivity(new Intent(this,TestActivity.class)));
         LinearLayout help=card(); label(help,"Как пользоваться",18,TEXT,Typeface.BOLD);
@@ -82,7 +82,7 @@ public final class MainActivity extends Activity {
         label(help,"Работает только с элементами, поддерживающими ACTION_CLICK. Игры и некоторые приложения могут не поддерживаться. Сначала проверь на счётчике.",13,MUTED,Typeface.NORMAL).setPadding(0,dp(12),0,0);
         TextView privacy=label(root,"Без интернета и записи экрана. Служба использует структуру интерфейса для нажатий; текст не сохраняется и не передаётся.",12,MUTED,Typeface.NORMAL);
         privacy.setPadding(0,dp(10),0,dp(6));
-        label(root,"0.2.0 • удержание по точке касания • без Shizuku",11,MUTED,Typeface.NORMAL);
+        label(root,"0.2.1 • удержание по точке касания • без Shizuku",11,MUTED,Typeface.NORMAL);
     }
     private void explainAccess() {
         new AlertDialog.Builder(this).setTitle("Доступ для нажатий")

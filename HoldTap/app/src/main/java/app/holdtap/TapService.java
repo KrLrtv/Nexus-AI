@@ -117,7 +117,7 @@ public final class TapService extends AccessibilityService {
             if(!b.contains(targetX,targetY)||!target.performAction(AccessibilityNodeInfo.ACTION_CLICK)){stop();return;}
             clicks++;
         }catch(RuntimeException e){stop();return;}
-        if(running)h.postDelayed(this,Math.max(1,1000L/prefs.cps()-(SystemClock.uptimeMillis()-before)));
+        if(running)h.postDelayed(this,Math.max(1,(long)prefs.intervalMs()-(SystemClock.uptimeMillis()-before)));
     }};
     private AccessibilityNodeInfo findTarget(int x,int y){
         List<AccessibilityWindowInfo> windows=getWindows();
