@@ -4,7 +4,8 @@
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:notificationTimeout="50"
-    android:canPerformGestures="true"
-    android:canRetrieveWindowContent="false"
+    android:canPerformGestures="false"
+    android:canRetrieveWindowContent="true"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
     android:isAccessibilityTool="false"
     android:settingsActivity="app.holdtap.MainActivity" />

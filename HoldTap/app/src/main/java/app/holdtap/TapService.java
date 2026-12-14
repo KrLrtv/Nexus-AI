@@ -1,390 +1,181 @@
 package app.holdtap;
-
 import android.accessibilityservice.AccessibilityService;
-import android.accessibilityservice.GestureDescription;
-import android.app.KeyguardManager;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
-import android.content.ComponentName;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.ServiceConnection;
-import android.content.pm.PackageManager;
+import android.app.*;
+import android.content.*;
 import android.content.res.Configuration;
-import android.graphics.Color;
-import android.graphics.Path;
-import android.graphics.PixelFormat;
-import android.graphics.Point;
+import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
-import android.os.Handler;
-import android.os.IBinder;
-import android.os.Looper;
-import android.os.PowerManager;
-import android.os.SystemClock;
-import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.View;
-import android.view.WindowManager;
-import android.view.accessibility.AccessibilityEvent;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.widget.Toast;
-import app.holdtap.core.HoldGate;
-import rikka.shizuku.Shizuku;
+import android.os.*;
+import android.view.*;
+import android.view.accessibility.*;
+import android.widget.*;
+import java.util.List;
 
 public final class TapService extends AccessibilityService {
     public static volatile TapService instance;
-    public static final String STOP="app.holdtap.STOP";
-    private final Handler main=new Handler(Looper.getMainLooper());
-    private final HoldGate gate=new HoldGate();
+    private static final String STOP="app.holdtap.STOP";
+    private final Handler h=new Handler(Looper.getMainLooper());
     private WindowManager wm;
     private Prefs prefs;
     private CircleView circle;
     private LinearLayout bar;
-    private Button mode;
+    private Button editButton;
     private WindowManager.LayoutParams cp,bp;
-    private IInputMonitor monitor;
-    private Shizuku.UserServiceArgs args;
-    private boolean bound, wanted, ready, editing=true, loop, inFlight, passThrough;
-    private boolean destroyed;
-    private int epoch, failures, width, height, topSafe, bottomSafe;
-    private long gestureSerial,tapStarted,taps;
-    private String message="Служба включена. Подключите Shizuku и покажите кнопку.";
-    private String sensor="";
-    private float dragX,dragY;
-    private int dragStartX,dragStartY;
-    private final Shizuku.OnBinderDeadListener binderDead=() -> {
-        monitor=null; bound=false; hideOverlay("Shizuku остановлен. Клики отключены.");
+    private boolean editing=true,running=false;
+    private long started, clicks;
+    private int w,ht,top,bottom,finger=-1,targetX,targetY;
+    private AccessibilityNodeInfo target;
+    private String message="Служба включена";
+    private float downX,downY;
+    private int origX,origY;
+    private final BroadcastReceiver receiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent i){hideOverlay("Остановлено");}
     };
-    private final BroadcastReceiver receiver=new BroadcastReceiver() {
-        @Override public void onReceive(Context c,Intent i) {
-            hideOverlay(STOP.equals(i.getAction())?"Остановлено":"Экран выключен. Клики отключены.");
-        }
-    };
-    private final ServiceConnection connection=new ServiceConnection() {
-        @Override public void onServiceConnected(ComponentName name,IBinder binder) {
-            main.post(() -> {
-                if (destroyed) return;
-                monitor=IInputMonitor.Stub.asInterface(binder);
-                if (wanted) startMonitor();
-            });
-        }
-        @Override public void onServiceDisconnected(ComponentName name) {
-            main.post(() -> {
-                monitor=null; bound=false;
-                hideOverlay("Связь с Shizuku потеряна. Клики отключены.");
-            });
-        }
-    };
-    @Override public void onCreate() {
-        super.onCreate();
-        wm=(WindowManager)getSystemService(WINDOW_SERVICE); prefs=new Prefs(this);
-        args=new Shizuku.UserServiceArgs(new ComponentName(this,InputMonitor.class))
-                .daemon(false).processNameSuffix("touch_monitor").version(1);
-        Shizuku.addBinderDeadListener(binderDead);
-        IntentFilter filter=new IntentFilter(STOP);
-        filter.addAction(Intent.ACTION_SCREEN_OFF); filter.addAction(Intent.ACTION_SHUTDOWN);
-        if (Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(receiver,filter);
-        NotificationManager nm=getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("holdtap","Плавающая кнопка",NotificationManager.IMPORTANCE_LOW));
+    @Override public void onCreate(){
+        super.onCreate();wm=getSystemService(WindowManager.class);prefs=new Prefs(this);
+        IntentFilter f=new IntentFilter(STOP);f.addAction(Intent.ACTION_SCREEN_OFF);f.addAction(Intent.ACTION_SHUTDOWN);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(receiver,f);
+        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("holdtap","HoldTap",NotificationManager.IMPORTANCE_LOW));
     }
-    @Override protected void onServiceConnected() { super.onServiceConnected(); instance=this; }
-    public String status() {
-        if (circle!=null) return (editing?"Переместите круг и нажмите «Готово»":gate.reason())
-                +"\nЗавершённых жестов: "+taps+"\n"+sensor;
-        return message;
-    }
-    public boolean isShowing() { return circle!=null || wanted; }
-    public void showOverlay() {
-        if (destroyed || wanted) return;
-        if (!isUnlocked()) { message="Сначала разблокируйте экран"; return; }
-        try {
-            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission()!=PackageManager.PERMISSION_GRANTED) {
-                message="Запустите Shizuku и предоставьте HoldTap доступ."; toast(message); return;
-            }
-            wanted=true; ready=false; taps=0; failures=0; epoch++;
-            gate.block("Отпустите все пальцы");
-            message="Подключение к сенсору…";
-            int token=epoch;
-            main.postDelayed(() -> {
-                if (token==epoch && wanted && !ready) hideOverlay("Сенсор не подключился. Проверьте Shizuku.");
-            },8000);
-            if (monitor!=null) startMonitor();
-            else if (!bound) { bound=true; Shizuku.bindUserService(args,connection); }
-        } catch (RuntimeException e) {
-            bound=false; hideOverlay("Ошибка Shizuku: "+e.getMessage());
-        }
-    }
-    private void startMonitor() {
-        final int token=epoch;
-        try {
-            monitor.start(new IHoldListener.Stub() {
-                @Override public void onReady(String deviceName) {
-                    main.post(() -> {
-                        if (destroyed || token!=epoch || !wanted) return;
-                        sensor=deviceName; ready=true;
-                        if (circle==null) createOverlay();
-                    });
-                }
-                @Override public void onState(long sentAt,int[] ids) {
-                    main.post(() -> {
-                        if (destroyed || token!=epoch || !wanted || !ready) return;
-                        gate.frame(SystemClock.uptimeMillis(),sentAt,ids);
-                        syncLoop();
-                    });
-                }
-                @Override public void onError(String reason) {
-                    main.post(() -> {
-                        if (!destroyed && token==epoch && wanted) hideOverlay("Сенсор: "+reason);
-                    });
-                }
-            });
-        } catch (Exception e) { hideOverlay("Не удалось запустить сенсор: "+e.getMessage()); }
-    }
-    private WindowManager.LayoutParams params(int w,int h) {
-        WindowManager.LayoutParams p=new WindowManager.LayoutParams(w,h,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        |WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT);
-        p.gravity=Gravity.TOP|Gravity.LEFT;
-        if (Build.VERSION.SDK_INT>=28)
-            p.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        return p;
-    }
-    @SuppressWarnings("deprecation") private void measureScreen() {
-        Point p=new Point(); wm.getDefaultDisplay().getRealSize(p); width=p.x; height=p.y;
-        int status=getResources().getIdentifier("status_bar_height","dimen","android");
-        int nav=getResources().getIdentifier("navigation_bar_height","dimen","android");
-        topSafe=status!=0?getResources().getDimensionPixelSize(status):dp(24);
-        bottomSafe=nav!=0?getResources().getDimensionPixelSize(nav):dp(24);
-    }
-    private void createOverlay() {
-        try {
-            measureScreen(); editing=true; passThrough=false;
-            int size=dp(prefs.size());
-            circle=new CircleView(this); circle.setAlpha(prefs.opacity()/100f);
-            cp=params(size,size); loadPosition();
-            circle.setOnTouchListener(this::circleTouch);
-            wm.addView(circle,cp);
-            bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL);
-            bar.setGravity(Gravity.CENTER_VERTICAL); bar.setPadding(dp(4),dp(2),dp(4),dp(2));
-            GradientDrawable bg=new GradientDrawable(); bg.setColor(0xF2222C36); bg.setCornerRadius(dp(18));
-            bg.setStroke(dp(1),0xFF415461); bar.setBackground(bg);
-            TextView grip=new TextView(this); grip.setText("⠿"); grip.setTextSize(24);
-            grip.setTextColor(Color.WHITE); grip.setGravity(Gravity.CENTER);
-            grip.setContentDescription("Переместить панель");
-            bar.addView(grip,new LinearLayout.LayoutParams(dp(36),dp(44)));
-            mode=barButton("Готово",96,v -> switchMode());
-            barButton("⚙",48,v -> {
-                hideOverlay("Настройки");
-                startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP));
-            }).setContentDescription("Настройки");
-            barButton("×",48,v -> hideOverlay("Кнопка скрыта")).setContentDescription("Остановить и скрыть");
-            bp=params(dp(236),dp(48)); bp.x=Math.max(0,(width-bp.width)/2); bp.y=topSafe+dp(8);
-            grip.setOnTouchListener(new View.OnTouchListener() {
-                float x,y; int sx,sy;
-                @Override public boolean onTouch(View v,MotionEvent e) {
-                    if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
-                        gate.block("Перемещение панели"); syncLoop();
-                        x=e.getRawX(); y=e.getRawY(); sx=bp.x; sy=bp.y; return true;
-                    }
-                    if (e.getActionMasked()==MotionEvent.ACTION_MOVE) {
-                        bp.x=clamp(sx+Math.round(e.getRawX()-x),0,width-bp.width);
-                        bp.y=clamp(sy+Math.round(e.getRawY()-y),topSafe,height-bottomSafe-bp.height);
-                        update(bar,bp); return true;
-                    }
-                    if (e.getActionMasked()==MotionEvent.ACTION_UP) { v.performClick(); return true; }
+    @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;}
+    public boolean isShowing(){return circle!=null;}
+    public String status(){return circle==null?message:(editing?"Переместите круг":running?"Нажатия":"Удерживайте круг")+"\nНажатий: "+clicks;}
+    public void showOverlay(){
+        if(circle!=null||!unlocked())return;
+        try{
+            measure();editing=true;clicks=0;
+            circle=new CircleView(this);circle.setAlpha(prefs.opacity()/100f);
+            cp=params(dp(prefs.size()),dp(prefs.size()));loadPosition();
+            circle.setOnTouchListener(this::touch);wm.addView(circle,cp);
+            bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bar.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable bg=new GradientDrawable();bg.setColor(0xF2222C36);bg.setCornerRadius(dp(14));bar.setBackground(bg);
+            TextView grip=new TextView(this);grip.setText("⠿");grip.setTextSize(20);grip.setGravity(Gravity.CENTER);
+            grip.setContentDescription("Переместить панель");bar.addView(grip,new LinearLayout.LayoutParams(dp(36),dp(48)));
+            editButton=addButton("Готово",88,v->{stop();editing=!editing;circle.editing=editing;circle.invalidate();editButton.setText(editing?"Готово":"Двигать");savePosition();});
+            addButton("⚙",48,v->{hideOverlay("Настройки");startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP));});
+            addButton("×",48,v->hideOverlay("Кнопка скрыта"));
+            bp=params(dp(220),dp(48));bp.x=Math.max(0,(w-bp.width)/2);bp.y=top+dp(8);
+            grip.setOnTouchListener(new View.OnTouchListener(){
+                float x,y;int bx,by;
+                public boolean onTouch(View v,MotionEvent e){
+                    if(e.getActionMasked()==MotionEvent.ACTION_DOWN){stop();x=e.getRawX();y=e.getRawY();bx=bp.x;by=bp.y;}
+                    else if(e.getActionMasked()==MotionEvent.ACTION_MOVE){bp.x=clamp(bx+Math.round(e.getRawX()-x),0,w-bp.width);bp.y=clamp(by+Math.round(e.getRawY()-y),top,ht-bottom-bp.height);wm.updateViewLayout(bar,bp);}
+                    else if(e.getActionMasked()==MotionEvent.ACTION_UP)v.performClick();
                     return true;
                 }
             });
-            wm.addView(bar,bp); showNotification();
-            main.removeCallbacks(watchdog); main.post(watchdog);
-            toast("Переместите круг на цель, затем нажмите «Готово».");
-        } catch (RuntimeException e) { hideOverlay("Не удалось показать кнопку: "+e.getMessage()); }
+            wm.addView(bar,bp);showNotification();h.post(watch);
+        }catch(RuntimeException e){hideOverlay("Ошибка окна: "+e.getMessage());}
     }
-    private Button barButton(String text,int w,View.OnClickListener action) {
-        Button b=new Button(this); b.setText(text); b.setTextSize(13); b.setAllCaps(false);
-        b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
-        b.setPadding(0,0,0,0); b.setTextColor(Color.WHITE); b.setBackgroundColor(Color.TRANSPARENT);
-        b.setOnClickListener(action); bar.addView(b,new LinearLayout.LayoutParams(dp(w),dp(44))); return b;
+    private Button addButton(String label,int width,View.OnClickListener action){
+        Button b=new Button(this);b.setText(label);b.setTextSize(13);b.setAllCaps(false);b.setPadding(0,0,0,0);b.setMinimumWidth(0);b.setMinWidth(0);b.setBackgroundColor(Color.TRANSPARENT);b.setTextColor(Color.WHITE);b.setOnClickListener(action);
+        bar.addView(b,new LinearLayout.LayoutParams(dp(width),dp(48)));return b;
     }
-    private boolean circleTouch(View v,MotionEvent e) {
-        if (editing) {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    dragX=e.getRawX(); dragY=e.getRawY(); dragStartX=cp.x; dragStartY=cp.y; return true;
-                case MotionEvent.ACTION_MOVE:
-                    cp.x=clamp(dragStartX+Math.round(e.getRawX()-dragX),0,width-cp.width);
-                    cp.y=clamp(dragStartY+Math.round(e.getRawY()-dragY),topSafe,height-bottomSafe-cp.height);
-                    update(circle,cp); return true;
-                case MotionEvent.ACTION_UP:
-                    savePosition(); v.performClick(); return true;
-                default: return true;
+    private boolean touch(View v,MotionEvent e){
+        int a=e.getActionMasked();
+        if(editing){
+            if(a==MotionEvent.ACTION_DOWN){downX=e.getRawX();downY=e.getRawY();origX=cp.x;origY=cp.y;}
+            else if(a==MotionEvent.ACTION_MOVE){cp.x=clamp(origX+Math.round(e.getRawX()-downX),0,w-cp.width);cp.y=clamp(origY+Math.round(e.getRawY()-downY),top,ht-bottom-cp.height);wm.updateViewLayout(circle,cp);}
+            else if(a==MotionEvent.ACTION_UP){savePosition();v.performClick();}
+            return true;
+        }
+        if(a==MotionEvent.ACTION_DOWN){
+            stop();
+            if(!inside(e.getX(),e.getY()))return true;
+            finger=e.getPointerId(0);targetX=Math.round(e.getRawX());targetY=Math.round(e.getRawY());
+            if(unlocked()){
+                target=findTarget(targetX,targetY);
+                if(target==null){toast("Под пальцем нет доступной кнопки");stop();}
+                else{running=true;started=SystemClock.uptimeMillis();circle.running=true;circle.invalidate();h.post(tap);}
             }
+        }else if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL||a==MotionEvent.ACTION_POINTER_DOWN){stop();}
+        else if(a==MotionEvent.ACTION_MOVE){
+            int i=e.findPointerIndex(finger);
+            if(i<0||!inside(e.getX(i),e.getY(i)))stop();
         }
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                if (isUnlocked() && ready && !inFlight) gate.request(SystemClock.uptimeMillis());
-                syncLoop(); return true;
-            case MotionEvent.ACTION_UP:
-                gate.touchUp(); syncLoop(); v.performClick(); return true;
-            case MotionEvent.ACTION_CANCEL:
-                // dispatchGesture / changing the touchable region cancels the View stream.
-                // Only the independent hardware monitor may end an established hold.
-                if (gate.state()==HoldGate.State.WAITING) {
-                    gate.block("Касание отменено до запуска"); syncLoop();
-                }
-                return true;
-            default: return true;
-        }
+        return true;
     }
-    private void switchMode() {
-        gate.block("Отпустите все пальцы"); syncLoop(); editing=!editing;
-        circle.editing=editing; circle.invalidate(); mode.setText(editing?"Готово":"Двигать");
-        if (!editing) { savePosition(); toast("Удерживайте круг. Отпускание останавливает клики."); }
+    private boolean inside(float x,float y){
+        if(circle==null)return false;
+        float dx=x-circle.getWidth()/2f,dy=y-circle.getHeight()/2f,r=Math.min(circle.getWidth(),circle.getHeight())/2f;
+        return dx*dx+dy*dy<=r*r;
     }
-    private void syncLoop() {
-        boolean shouldRun=wanted && ready && !editing && circle!=null && gate.running();
-        if (shouldRun && !loop) {
-            loop=true; failures=0;
-            // Make the button non-touchable BEFORE injecting into its center.
-            setPassThrough(true);
-            // Allow two display traversals for the new window input region to take effect.
-            main.postDelayed(tap,50);
-        } else if (!shouldRun && loop) {
-            loop=false; main.removeCallbacks(tap);
-            if (!inFlight) setPassThrough(false);
-        }
-        if (circle!=null) { circle.running=loop; circle.invalidate(); }
+    private void stop(){
+        running=false;finger=-1;h.removeCallbacks(tap);
+        if(target!=null){target.recycle();target=null;}
+        if(circle!=null){circle.running=false;circle.invalidate();}
     }
-    private void setPassThrough(boolean enabled) {
-        if (circle==null || passThrough==enabled) return;
-        passThrough=enabled;
-        if (enabled) cp.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        else cp.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        update(circle,cp);
-    }
-    private final Runnable tap=new Runnable() {
-        @Override public void run() {
-            if (!loop || !gate.running() || circle==null || inFlight) return;
-            if (!isUnlocked()) { hideOverlay("Экран заблокирован"); return; }
-            gate.tick(SystemClock.uptimeMillis(),prefs.limit()*1000L); syncLoop();
-            if (!loop) return;
-            int[] at=new int[2]; circle.getLocationOnScreen(at);
-            float x=at[0]+circle.getWidth()/2f, y=at[1]+circle.getHeight()/2f;
-            Path path=new Path(); path.moveTo(x,y);
-            GestureDescription gesture=new GestureDescription.Builder()
-                    .addStroke(new GestureDescription.StrokeDescription(path,0,8)).build();
-            inFlight=true; tapStarted=SystemClock.uptimeMillis(); long serial=++gestureSerial;
-            try {
-                boolean accepted=dispatchGesture(gesture,new GestureResultCallback() {
-                    @Override public void onCompleted(GestureDescription g) { finishGesture(serial,true); }
-                    @Override public void onCancelled(GestureDescription g) { finishGesture(serial,false); }
-                },main);
-                if (!accepted) {
-                    inFlight=false; gate.block("Android отклонил жест. Отпустите палец."); syncLoop();
-                }
-            } catch (RuntimeException e) {
-                inFlight=false; gate.block("Ошибка отправки жеста"); syncLoop();
+    private final Runnable tap=new Runnable(){public void run(){
+        if(!running||target==null||circle==null)return;
+        long before=SystemClock.uptimeMillis();
+        if(!unlocked()||before-started>=prefs.limit()*1000L){stop();return;}
+        try{
+            Rect b=new Rect();
+            if(!target.refresh()||!target.isEnabled()||!target.isVisibleToUser()||!target.isClickable()){stop();return;}
+            target.getBoundsInScreen(b);
+            if(!b.contains(targetX,targetY)||!target.performAction(AccessibilityNodeInfo.ACTION_CLICK)){stop();return;}
+            clicks++;
+        }catch(RuntimeException e){stop();return;}
+        if(running)h.postDelayed(this,Math.max(1,1000L/prefs.cps()-(SystemClock.uptimeMillis()-before)));
+    }};
+    private AccessibilityNodeInfo findTarget(int x,int y){
+        List<AccessibilityWindowInfo> windows=getWindows();
+        try{
+            for(AccessibilityWindowInfo window:windows){
+                if(window.getType()==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)continue;
+                Rect b=new Rect();window.getBoundsInScreen(b);
+                if(!b.contains(x,y))continue;
+                if(window.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION)return null;
+                AccessibilityNodeInfo root=window.getRoot();if(root==null)return null;
+                try{return search(root,x,y,new int[]{500},0);}finally{root.recycle();}
             }
+        }catch(RuntimeException e){return null;}
+        finally{for(AccessibilityWindowInfo win:windows)win.recycle();}
+        return null;
+    }
+    private AccessibilityNodeInfo search(AccessibilityNodeInfo n,int x,int y,int[] budget,int depth){
+        if(--budget[0]<0||depth>32||!n.isVisibleToUser())return null;
+        Rect b=new Rect();n.getBoundsInScreen(b);if(!b.contains(x,y))return null;
+        for(int i=n.getChildCount()-1;i>=0&&budget[0]>0;i--){
+            AccessibilityNodeInfo c=n.getChild(i);if(c==null)continue;
+            try{AccessibilityNodeInfo found=search(c,x,y,budget,depth+1);if(found!=null)return found;}finally{c.recycle();}
         }
-    };
-    private void finishGesture(long serial,boolean completed) {
-        if (serial!=gestureSerial || destroyed) return;
-        inFlight=false;
-        if (completed) { taps++; failures=0; } else failures++;
-        if (failures>=12) gate.block("Жесты отменяются. Держите палец неподвижно.");
-        syncLoop();
-        if (loop) {
-            long interval=Math.max(33,1000L/prefs.cps());
-            long delay=Math.max(0,interval-(SystemClock.uptimeMillis()-tapStarted));
-            main.postDelayed(tap,delay);
-        } else setPassThrough(false);
+        return n.isEnabled()&&n.isClickable()?AccessibilityNodeInfo.obtain(n):null;
     }
-    private final Runnable watchdog=new Runnable() {
-        @Override public void run() {
-            if (!wanted || circle==null) return;
-            if (!isUnlocked()) { hideOverlay("Экран выключен или заблокирован"); return; }
-            long now=SystemClock.uptimeMillis();
-            gate.tick(now,prefs.limit()*1000L); syncLoop();
-            if (inFlight && now-tapStarted>800) { hideOverlay("Android не завершил жест. Клики отключены."); return; }
-            main.postDelayed(this,50);
-        }
-    };
-    public void hideOverlay(String why) {
-        wanted=false; ready=false; epoch++; gestureSerial++;
-        gate.block(why); loop=false; inFlight=false;
-        main.removeCallbacks(tap); main.removeCallbacks(watchdog);
-        if (circle!=null) { try { wm.removeViewImmediate(circle); } catch (RuntimeException ignored) {} circle=null; }
-        if (bar!=null) { try { wm.removeViewImmediate(bar); } catch (RuntimeException ignored) {} bar=null; }
-        if (monitor!=null) { try { monitor.stop(); } catch (Exception ignored) {} }
-        getSystemService(NotificationManager.class).cancel(10);
-        passThrough=false; message=why;
+    private final Runnable watch=new Runnable(){public void run(){
+        if(circle==null)return;
+        if(!unlocked()){hideOverlay("Экран заблокирован");return;}
+        if(running&&SystemClock.uptimeMillis()-started>=prefs.limit()*1000L)stop();
+        h.postDelayed(this,50);
+    }};
+    public void hideOverlay(String why){
+        stop();h.removeCallbacksAndMessages(null);
+        if(circle!=null){try{wm.removeViewImmediate(circle);}catch(RuntimeException ignored){}circle=null;}
+        if(bar!=null){try{wm.removeViewImmediate(bar);}catch(RuntimeException ignored){}bar=null;}
+        getSystemService(NotificationManager.class).cancel(10);message=why;
     }
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Observe only window-transition metadata, never screen contents or nodes.
-        if (gate.running() && event.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                && event.getPackageName()!=null && !getPackageName().contentEquals(event.getPackageName())) {
-            gate.block("Окно приложения изменилось. Отпустите палец."); syncLoop();
-        }
+    @Override public void onAccessibilityEvent(AccessibilityEvent e){
+        if(running&&e.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)stop();
     }
-    @Override public void onInterrupt() { hideOverlay("Служба прервана"); }
-    @Override public void onConfigurationChanged(Configuration c) {
-        super.onConfigurationChanged(c);
-        if (circle==null) return;
-        gate.block("Поворот экрана. Отпустите палец."); syncLoop();
-        editing=true; circle.editing=true; mode.setText("Готово");
-        measureScreen(); loadPosition(); update(circle,cp);
-        bp.x=Math.max(0,(width-bp.width)/2); bp.y=topSafe+dp(8); update(bar,bp);
+    @Override public void onInterrupt(){hideOverlay("Служба прервана");}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(circle!=null){hideOverlay("Поворот экрана");showOverlay();}}
+    @Override public void onDestroy(){hideOverlay("Служба отключена");try{unregisterReceiver(receiver);}catch(RuntimeException ignored){}if(instance==this)instance=null;super.onDestroy();}
+    private WindowManager.LayoutParams params(int width,int height){
+        WindowManager.LayoutParams p=new WindowManager.LayoutParams(width,height,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
+        p.gravity=Gravity.TOP|Gravity.LEFT;return p;
     }
-    @Override public void onDestroy() {
-        destroyed=true; hideOverlay("Служба отключена");
-        Shizuku.removeBinderDeadListener(binderDead);
-        if (bound) { try { Shizuku.unbindUserService(args,connection,true); } catch (RuntimeException ignored) {} }
-        try { unregisterReceiver(receiver); } catch (RuntimeException ignored) {}
-        main.removeCallbacksAndMessages(null); if (instance==this) instance=null; super.onDestroy();
+    private void measure(){Point p=new Point();wm.getDefaultDisplay().getRealSize(p);w=p.x;ht=p.y;top=dp(28);bottom=dp(30);}
+    private void loadPosition(){cp.x=clamp(Math.round(prefs.x(w>ht)*Math.max(1,w-cp.width)),0,w-cp.width);cp.y=clamp(top+Math.round(prefs.y(w>ht)*Math.max(1,ht-top-bottom-cp.height)),top,ht-bottom-cp.height);}
+    private void savePosition(){prefs.position(w>ht,cp.x/(float)Math.max(1,w-cp.width),(cp.y-top)/(float)Math.max(1,ht-top-bottom-cp.height));}
+    private boolean unlocked(){return getSystemService(PowerManager.class).isInteractive()&&!getSystemService(KeyguardManager.class).isKeyguardLocked();}
+    private void showNotification(){
+        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent stop=PendingIntent.getBroadcast(this,1,new Intent(STOP).setPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n=new Notification.Builder(this,"holdtap").setSmallIcon(R.drawable.ic_notification).setContentTitle("HoldTap").setContentText("Плавающий круг").setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",stop).build()).build();
+        try{getSystemService(NotificationManager.class).notify(10,n);}catch(SecurityException ignored){}
     }
-    private void loadPosition() {
-        boolean land=width>height;
-        cp.x=clamp(Math.round(prefs.x(land)*Math.max(1,width-cp.width)),0,width-cp.width);
-        cp.y=clamp(topSafe+Math.round(prefs.y(land)*Math.max(1,height-topSafe-bottomSafe-cp.height)),
-                topSafe,height-bottomSafe-cp.height);
-    }
-    private void savePosition() {
-        prefs.position(width>height,cp.x/(float)Math.max(1,width-cp.width),
-                (cp.y-topSafe)/(float)Math.max(1,height-topSafe-bottomSafe-cp.height));
-    }
-    private boolean isUnlocked() {
-        return getSystemService(PowerManager.class).isInteractive()
-                && !getSystemService(KeyguardManager.class).isKeyguardLocked();
-    }
-    private void update(View v,WindowManager.LayoutParams p) {
-        if (v==null) return;
-        try { wm.updateViewLayout(v,p); }
-        catch (RuntimeException e) { hideOverlay("Плавающая кнопка потеряла окно"); }
-    }
-    private void showNotification() {
-        Intent open=new Intent(this,MainActivity.class);
-        Intent stop=new Intent(STOP).setPackage(getPackageName());
-        PendingIntent pi=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        PendingIntent ps=PendingIntent.getBroadcast(this,1,stop,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n=new Notification.Builder(this,"holdtap").setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("HoldTap • плавающая кнопка")
-                .setContentText("Только удержание • открыть настройки или остановить")
-                .setContentIntent(pi).setOngoing(true)
-                .addAction(new Notification.Action.Builder(null,"Остановить",ps).build()).build();
-        try { getSystemService(NotificationManager.class).notify(10,n); } catch (SecurityException ignored) {}
-    }
-    private int dp(float n) { return Math.round(n*getResources().getDisplayMetrics().density); }
-    private static int clamp(int x,int a,int b) { return Math.max(a,Math.min(Math.max(a,b),x)); }
-    private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }
+    private int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
+    private static int clamp(int x,int lo,int hi){return Math.max(lo,Math.min(Math.max(lo,hi),x));}
+    private void toast(String x){Toast.makeText(this,x,Toast.LENGTH_SHORT).show();}
 }

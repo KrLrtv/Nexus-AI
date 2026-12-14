@@ -29,7 +29,7 @@ public final class TestActivity extends Activity {
         TextView title=new TextView(this); title.setText("Проверка удержания"); title.setTextSize(25);
         title.setTypeface(Typeface.DEFAULT,Typeface.BOLD); title.setTextColor(0xFFF0F4F7);
         root.addView(title,new LinearLayout.LayoutParams(-1,-2));
-        TextView hint=new TextView(this); hint.setText("Покажи круг, перемести его на счётчик ниже и нажми «Готово». Удерживай и отпусти: после завершения последнего жеста счёт должен перестать расти.");
+        TextView hint=new TextView(this); hint.setText("Покажи круг, перемести его на счётчик ниже и нажми «Готово». Удерживай и отпусти: после отпускания счёт должен перестать расти.");
         hint.setTextColor(0xFF9AAAB8); hint.setTextSize(15); hint.setPadding(0,dp(12),0,dp(12));
         root.addView(hint,new LinearLayout.LayoutParams(-1,-2));
         target=new Button(this); target.setTextSize(40); target.setAllCaps(false); setCount();

@@ -23,7 +23,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import rikka.shizuku.Shizuku;
+
 
 public final class MainActivity extends Activity {
     private static final int TEXT=0xFFF0F4F7, MUTED=0xFF9AAAB8, ACCENT=0xFF80D8C5;
@@ -33,18 +33,11 @@ public final class MainActivity extends Activity {
     private TextView state;
     private CircleView preview;
     private boolean resumed,notificationAsked;
-    private final Shizuku.OnRequestPermissionResultListener permission=(code,result) -> {
-        if (code==710) {
-            updateStatus();
-            if (result!=PackageManager.PERMISSION_GRANTED) toast("Доступ Shizuku не предоставлен");
-        }
-    };
     private final Runnable refresh=new Runnable() {
         @Override public void run() { if (resumed) { updateStatus(); main.postDelayed(this,500); } }
     };
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved); prefs=new Prefs(this);
-        Shizuku.addRequestPermissionResultListener(permission);
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);
         root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(22),dp(24),dp(22),dp(28));
@@ -67,7 +60,7 @@ public final class MainActivity extends Activity {
         LinearLayout pre=card(); pre.setGravity(Gravity.CENTER_HORIZONTAL);
         preview=new CircleView(this); preview.editing=false; preview.setEnabled(false);
         pre.addView(preview,new LinearLayout.LayoutParams(dp(prefs.size()),dp(prefs.size())));
-        TextView caption=label(pre,"Нажатия — точно в центр круга",13,MUTED,Typeface.NORMAL);
+        TextView caption=label(pre,"Цель — под точкой касания пальца",13,MUTED,Typeface.NORMAL);
         caption.setGravity(Gravity.CENTER); caption.setPadding(0,dp(12),0,0);
         updatePreview();
         LinearLayout setup=card(); label(setup,"1. Разрешения",19,TEXT,Typeface.BOLD);
@@ -76,7 +69,6 @@ public final class MainActivity extends Activity {
         button(setup,"Включить специальные возможности",false,v -> {
             explainAccess();
         });
-        button(setup,"Подключить Shizuku",false,v -> connectShizuku());
         LinearLayout options=card(); label(options,"2. Настройка кнопки",19,TEXT,Typeface.BOLD);
         slider(options,"Диаметр","size",36,160,prefs.size()," dp");
         slider(options,"Непрозрачность","opacity",15,90,prefs.opacity()," %");
@@ -86,44 +78,21 @@ public final class MainActivity extends Activity {
         button(root,"Показать кнопку",true,v -> requestShow());
         button(root,"Проверить на счётчике",false,v -> startActivity(new Intent(this,TestActivity.class)));
         LinearLayout help=card(); label(help,"Как пользоваться",18,TEXT,Typeface.BOLD);
-        label(help,"Перемести круг на нужную кнопку другого приложения. Нажми «Готово» на маленькой панели. Удерживай круг одним пальцем — идут клики в его центр. Отпусти — новые клики прекращаются. «Двигать» возвращает режим перемещения, × полностью отключает кнопку.",14,MUTED,Typeface.NORMAL);
-        label(help,"Не удерживай второй палец на экране. Уже отправленный жест может завершиться после отпускания. Сначала проверь работу на счётчике, не на покупках или отправке сообщений.",13,MUTED,Typeface.NORMAL).setPadding(0,dp(12),0,0);
-        TextView privacy=label(root,"Локально, без рекламы и аккаунта. Нет разрешения на интернет, запись экрана или чтение содержимого окон. Shizuku используется для определения физического удержания; координаты и события не сохраняются.",12,MUTED,Typeface.NORMAL);
+        label(help,"Перемести круг на кнопку приложения. Нажми «Готово». Удерживай круг в нужной точке — повторяются действия на элементе под первым касанием. Отпусти — повторение прекращается. «Двигать» разблокирует положение, × скрывает круг.",14,MUTED,Typeface.NORMAL);
+        label(help,"Работает только с элементами, поддерживающими ACTION_CLICK. Игры и некоторые приложения могут не поддерживаться. Сначала проверь на счётчике.",13,MUTED,Typeface.NORMAL).setPadding(0,dp(12),0,0);
+        TextView privacy=label(root,"Без интернета и записи экрана. Служба использует структуру интерфейса для нажатий; текст не сохраняется и не передаётся.",12,MUTED,Typeface.NORMAL);
         privacy.setPadding(0,dp(10),0,dp(6));
-        label(root,"0.1.0 • прототип, требуется проверка на устройстве",11,MUTED,Typeface.NORMAL);
+        label(root,"0.2.0 • удержание по точке касания • без Shizuku",11,MUTED,Typeface.NORMAL);
     }
     private void explainAccess() {
         new AlertDialog.Builder(this).setTitle("Доступ для нажатий")
-                .setMessage("Служба HoldTap отправляет короткие касания в центр плавающей кнопки и показывает её поверх окон. Чтение содержимого экрана не запрашивается. В системных настройках выберите HoldTap и включите службу.\n\nЭто чувствительное разрешение: предоставляйте его только приложению, исходному коду которого доверяете.")
+                .setMessage("Служба HoldTap выполняет действие на кнопке под точкой касания пальца и показывает её поверх окон. Нужен доступ к элементам интерфейса; текст не сохраняется и не передаётся. В системных настройках выберите HoldTap и включите службу.\n\nЭто чувствительное разрешение: предоставляйте его только приложению, исходному коду которого доверяете.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Открыть настройки",(d,w) ->
                     startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).show();
-    }
-    private void connectShizuku() {
-        try {
-            if (!Shizuku.pingBinder()) {
-                new AlertDialog.Builder(this).setTitle("Сначала запусти Shizuku")
-                    .setMessage("Для точного определения отпускания пальца нужен Shizuku. На Android 11+ его можно запустить через беспроводную отладку без root и компьютера. После перезагрузки телефона Shizuku запускается заново.\n\nВернись сюда после запуска и снова нажми «Подключить Shizuku».")
-                    .setNegativeButton("Закрыть",null)
-                    .setNeutralButton("Инструкция",(d,w) -> openWeb("https://shizuku.rikka.app/guide/setup/"))
-                    .setPositiveButton("Открыть Shizuku",(d,w) -> {
-                        Intent app=getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
-                        if (app!=null) startActivity(app); else openWeb("https://shizuku.rikka.app/download/");
-                    }).show();
-                return;
-            }
-            if (Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED) {
-                toast("Shizuku подключён"); updateStatus();
-            } else if (Shizuku.shouldShowRequestPermissionRationale()) {
-                new AlertDialog.Builder(this).setTitle("Доступ запрещён")
-                    .setMessage("Открой Shizuku → Авторизованные приложения → HoldTap и разреши доступ.")
-                    .setPositiveButton("Понятно",null).show();
-            } else Shizuku.requestPermission(710);
-        } catch (RuntimeException e) { toast("Shizuku: "+e.getMessage()); }
     }
     private void requestShow() {
         TapService s=TapService.instance;
         if (s==null) { explainAccess(); return; }
-        if (!shizukuAllowed()) { connectShizuku(); return; }
         if (Build.VERSION.SDK_INT>=33 && !notificationAsked
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
             notificationAsked=true;
@@ -135,16 +104,11 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(code,permissions,results);
         if (code==711) requestShow();
     }
-    private boolean shizukuAllowed() {
-        try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED; }
-        catch (RuntimeException ignored) { return false; }
-    }
     private void updateStatus() {
         if (state==null) return;
         TapService s=TapService.instance;
         String a="Спец. возможности: "+(s!=null?"включены":"не включены");
-        String b="Shizuku: "+(shizukuAllowed()?"запущен, доступ есть":"нужно подключить");
-        state.setText(a+"\n"+b+(s!=null?"\n\n"+s.status():""));
+        state.setText(a+(s!=null?"\n\n"+s.status():""));
     }
     private void slider(LinearLayout parent,String title,String key,int min,int max,int value,String unit) {
         TextView text=label(parent,title+"  ·  "+value+unit,14,TEXT,Typeface.NORMAL);
@@ -198,7 +162,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() { resumed=false; main.removeCallbacks(refresh); super.onPause(); }
     @Override protected void onDestroy() {
-        Shizuku.removeRequestPermissionResultListener(permission); main.removeCallbacksAndMessages(null); super.onDestroy();
+        main.removeCallbacksAndMessages(null); super.onDestroy();
     }
     private int dp(float x) { return Math.round(x*getResources().getDisplayMetrics().density); }
     private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }
