@@ -99,6 +99,10 @@ public final class TapService extends AccessibilityService {
     private final TouchInteractionController.Callback touchCallback=new TouchInteractionController.Callback() {
         @Override public void onMotionEvent(MotionEvent event) {
             if(!armed||editing||circle==null) return;
+            // Accessibility gesture injections use VIRTUAL_KEYBOARD as device ID
+            // and TOOL_TYPE_UNKNOWN. Never treat a synthetic tap as a new hold.
+            if(event.getDeviceId()==android.view.KeyCharacterMap.VIRTUAL_KEYBOARD
+                    || event.getToolType(0)==MotionEvent.TOOL_TYPE_UNKNOWN) return;
             final int action=event.getActionMasked();
             if(action==MotionEvent.ACTION_DOWN) {
                 int[] pos=new int[2];circle.getLocationOnScreen(pos);
