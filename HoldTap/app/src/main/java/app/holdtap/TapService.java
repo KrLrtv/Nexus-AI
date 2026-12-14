@@ -2,6 +2,7 @@ package app.holdtap;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.TouchInteractionController;
+import android.accessibilityservice.GestureDescription;
 import android.app.*;
 import android.content.*;
 import android.content.res.Configuration;
