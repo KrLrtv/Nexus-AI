@@ -4,8 +4,8 @@ on:
   push:
     branches: [holdtap]
     paths:
-      - HoldTap_Android_Source_v0.1.0.zip
-      - .github/workflows/holdtap-build.yml
+      - 'HoldTap/**'
+      - '.github/workflows/holdtap-build.yml'
   workflow_dispatch:
 
 permissions:
@@ -18,8 +18,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack HoldTap source
-        run: unzip -q HoldTap_Android_Source_v0.1.0.zip -d "${{ runner.temp }}/holdtap-source"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -33,7 +31,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Test and build APK
-        working-directory: ${{ runner.temp }}/holdtap-source/HoldTap
+        working-directory: HoldTap
         run: |
           sh tools/test_core.sh
           gradle --no-daemon --stacktrace :app:assembleDebug
