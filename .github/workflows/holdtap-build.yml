@@ -2,7 +2,7 @@ name: Build HoldTap APK
 
 on:
   push:
-    branches: [holdtap]
+    branches: [holdtap, holdtap-touch-experiment]
     paths:
       - 'HoldTap/**'
       - '.github/workflows/holdtap-build.yml'
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/holdtap'
+    if: github.ref == 'refs/heads/holdtap' || github.ref == 'refs/heads/holdtap-touch-experiment'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -38,7 +38,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/HoldTap-debug.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: HoldTap-debug-APK
+          name: HoldTap-experimental-APK
           path: HoldTap-debug.apk
           if-no-files-found: error
           retention-days: 7

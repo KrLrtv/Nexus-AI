@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:allowBackup="false" android:label="HoldTap"
+    <application android:allowBackup="false" android:label="HoldTap Probe"
         android:icon="@drawable/ic_app" android:theme="@style/AppTheme"
         android:supportsRtl="true" android:usesCleartextTraffic="false">
-        <activity android:name=".TestActivity" android:exported="false" />
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name="app.holdtap.TestActivity" android:exported="false" />
+        <activity android:name="app.holdtap.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".TapService" android:exported="true"
+        <service android:name="app.holdtap.TapService" android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service" />

@@ -1,5 +1,7 @@
 package app.holdtap;
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.TouchInteractionController;
 import android.app.*;
 import android.content.*;
 import android.content.res.Configuration;
@@ -9,7 +11,7 @@ import android.os.*;
 import android.view.*;
 import android.view.accessibility.*;
 import android.widget.*;
-import java.util.List;
+
 
 public final class TapService extends AccessibilityService {
     public static volatile TapService instance;
@@ -21,10 +23,13 @@ public final class TapService extends AccessibilityService {
     private LinearLayout bar;
     private Button editButton;
     private WindowManager.LayoutParams cp,bp;
-    private boolean editing=true,running=false;
+    private boolean editing=true,running=false,armed=false,inFlight=false;
+    private TouchInteractionController controller;
+    private int cancelled=0;
+    private long gestureTime=0, gestureSerial=0;
     private long started, clicks;
     private int w,ht,top,bottom,finger=-1,targetX,targetY;
-    private AccessibilityNodeInfo target;
+    
     private String message="Служба включена";
     private float downX,downY;
     private int origX,origY;
@@ -40,7 +45,7 @@ public final class TapService extends AccessibilityService {
     }
     @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;}
     public boolean isShowing(){return circle!=null;}
-    public String status(){return circle==null?message:(editing?"Переместите круг":running?"Нажатия":"Удерживайте круг")+"\nНажатий: "+clicks;}
+    public String status(){return circle==null?message:(editing?"Переместите круг":running?"Эксперимент: жесты":"Касания отслеживаются")+"\nОтправлено жестов: "+clicks;}
     public void showOverlay(){
         if(circle!=null||!unlocked())return;
         try{
@@ -52,7 +57,7 @@ public final class TapService extends AccessibilityService {
             GradientDrawable bg=new GradientDrawable();bg.setColor(0xF2222C36);bg.setCornerRadius(dp(14));bar.setBackground(bg);
             TextView grip=new TextView(this);grip.setText("⠿");grip.setTextSize(20);grip.setGravity(Gravity.CENTER);
             grip.setContentDescription("Переместить панель");bar.addView(grip,new LinearLayout.LayoutParams(dp(36),dp(48)));
-            editButton=addButton("Готово",88,v->{stop();editing=!editing;circle.editing=editing;circle.invalidate();editButton.setText(editing?"Готово":"Двигать");savePosition();});
+            editButton=addButton("Готово",88,v->{stop();editing=!editing;circle.editing=editing;circle.invalidate();editButton.setText(editing?"Готово":"Двигать");savePosition();if(editing) disarm();else arm();});
             addButton("⚙",48,v->{hideOverlay("Настройки");startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP));});
             addButton("×",48,v->hideOverlay("Кнопка скрыта"));
             bp=params(dp(220),dp(48));bp.x=Math.max(0,(w-bp.width)/2);bp.y=top+dp(8);
@@ -80,20 +85,9 @@ public final class TapService extends AccessibilityService {
             else if(a==MotionEvent.ACTION_UP){savePosition();v.performClick();}
             return true;
         }
-        if(a==MotionEvent.ACTION_DOWN){
-            stop();
-            if(!inside(e.getX(),e.getY()))return true;
-            finger=e.getPointerId(0);targetX=Math.round(e.getRawX());targetY=Math.round(e.getRawY());
-            if(unlocked()){
-                target=findTarget(targetX,targetY);
-                if(target==null){toast("Под пальцем нет доступной кнопки");stop();}
-                else{running=true;started=SystemClock.uptimeMillis();circle.running=true;circle.invalidate();h.post(tap);}
-            }
-        }else if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL||a==MotionEvent.ACTION_POINTER_DOWN){stop();}
-        else if(a==MotionEvent.ACTION_MOVE){
-            int i=e.findPointerIndex(finger);
-            if(i<0||!inside(e.getX(i),e.getY(i)))stop();
-        }
+        // In the experimental locked mode, the accessibility touch controller
+        // receives physical events before the overlay View. Its synthetic
+        // cancellation does not decide the physical hold state here.
         return true;
     }
     private boolean inside(float x,float y){
@@ -101,56 +95,126 @@ public final class TapService extends AccessibilityService {
         float dx=x-circle.getWidth()/2f,dy=y-circle.getHeight()/2f,r=Math.min(circle.getWidth(),circle.getHeight())/2f;
         return dx*dx+dy*dy<=r*r;
     }
-    private void stop(){
+
+    private final TouchInteractionController.Callback touchCallback=new TouchInteractionController.Callback() {
+        @Override public void onMotionEvent(MotionEvent event) {
+            if(!armed||editing||circle==null) return;
+            final int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN) {
+                int[] pos=new int[2];circle.getLocationOnScreen(pos);
+                float lx=event.getRawX()-pos[0],ly=event.getRawY()-pos[1];
+                if(inside(lx,ly)&&unlocked()&&!intersectsBar()) {
+                    stop();
+                    finger=event.getPointerId(0);
+                    targetX=Math.round(event.getRawX()); targetY=Math.round(event.getRawY());
+                    running=true; started=SystemClock.uptimeMillis(); cancelled=0;
+                    circle.running=true;circle.invalidate();
+                    h.postDelayed(tap,45);
+                } else {
+                    try {controller.requestDelegating();}
+                    catch(RuntimeException e) {disarm();toast("Не удалось передать касание обычному интерфейсу");}
+                }
+            } else if(action==MotionEvent.ACTION_MOVE&&running) {
+                int index=event.findPointerIndex(finger);
+                if(index<0) {stop();return;}
+                int[] pos=new int[2];circle.getLocationOnScreen(pos);
+                if(!inside(event.getX(index)-pos[0],event.getY(index)-pos[1])) stop();
+            } else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL
+                    ||action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP) {
+                stop();
+            }
+        }
+        @Override public void onStateChanged(int state) {
+            // Some Android builds may announce CLEAR after synthetic events.
+            // Treat it as a release; fail closed rather than continuing forever.
+            if(state==TouchInteractionController.STATE_CLEAR&&running) stop();
+        }
+    };
+    private void arm(){
+        if(android.os.Build.VERSION.SDK_INT<33){editing=true;editButton.setText("Готово");toast("Для эксперимента требуется Android 13+");return;}
+        try {
+            controller=getTouchInteractionController(Display.DEFAULT_DISPLAY);
+            controller.registerCallback(null,touchCallback);
+            AccessibilityServiceInfo info=getServiceInfo();
+            info.flags |= AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+            setServiceInfo(info);
+            armed=true;
+            // Do not let the overlaid circle consume injected taps.
+            cp.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            wm.updateViewLayout(circle,cp);
+            toast("Тест: удерживайте круг. Чтобы вернуть обычное управление, нажмите «Двигать».");
+        }catch(Exception e) {
+            disarm();editing=true;editButton.setText("Готово");
+            if(circle!=null){circle.editing=true;circle.invalidate();}
+            toast("Перехват касаний не поддерживается: "+e.getClass().getSimpleName());
+        }
+    }
+    private void disarm(){
+        stop();
+        armed=false;
+        if(controller!=null) {
+            try{controller.unregisterCallback(touchCallback);}catch(Exception ignored){}
+            controller=null;
+        }
+        try{
+            AccessibilityServiceInfo info=getServiceInfo();
+            if(info!=null){
+                info.flags&=~AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+                setServiceInfo(info);
+            }
+        }catch(Exception ignored){}
+        if(circle!=null){
+            cp.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            try{wm.updateViewLayout(circle,cp);}catch(RuntimeException ignored){}
+        }
+    }
+    private boolean intersectsBar(){
+        if(circle==null||bar==null)return true;
+        int[] a=new int[2],b=new int[2];
+        circle.getLocationOnScreen(a);bar.getLocationOnScreen(b);
+        return Rect.intersects(new Rect(a[0],a[1],a[0]+circle.getWidth(),a[1]+circle.getHeight()),
+                               new Rect(b[0],b[1],b[0]+bar.getWidth(),b[1]+bar.getHeight()));
+    }
+    private void stop() {
         running=false;finger=-1;h.removeCallbacks(tap);
-        if(target!=null){target.recycle();target=null;}
         if(circle!=null){circle.running=false;circle.invalidate();}
     }
-    private final Runnable tap=new Runnable(){public void run(){
-        if(!running||target==null||circle==null)return;
+    private final Runnable tap=new Runnable(){@Override public void run(){
+        if(!running||!armed||circle==null||inFlight)return;
         long before=SystemClock.uptimeMillis();
-        if(!unlocked()||before-started>=prefs.limit()*1000L){stop();return;}
+        // Hard experimental 5-second cap to prevent a stuck auto-clicker if
+        // the callback loses the hardware release event.
+        if(!unlocked()||before-started>=5000){stop();return;}
+        if(intersectsBar()){stop();return;}
+        Path path=new Path();path.moveTo(targetX,targetY);
+        GestureDescription g=new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(path,0,10)).build();
+        final long id=++gestureSerial;
+        inFlight=true;gestureTime=before;
         try{
-            Rect b=new Rect();
-            if(!target.refresh()||!target.isEnabled()||!target.isVisibleToUser()||!target.isClickable()){stop();return;}
-            target.getBoundsInScreen(b);
-            if(!b.contains(targetX,targetY)||!target.performAction(AccessibilityNodeInfo.ACTION_CLICK)){stop();return;}
-            clicks++;
-        }catch(RuntimeException e){stop();return;}
-        if(running)h.postDelayed(this,Math.max(1,(long)prefs.intervalMs()-(SystemClock.uptimeMillis()-before)));
+            boolean accepted=dispatchGesture(g,new GestureResultCallback(){
+                @Override public void onCompleted(GestureDescription d){completeGesture(id,true);}
+                @Override public void onCancelled(GestureDescription d){completeGesture(id,false);}
+            },h);
+            if(!accepted) completeGesture(id,false);
+        }catch(RuntimeException e){completeGesture(id,false);}
     }};
-    private AccessibilityNodeInfo findTarget(int x,int y){
-        List<AccessibilityWindowInfo> windows=getWindows();
-        try{
-            for(AccessibilityWindowInfo window:windows){
-                if(window.getType()==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)continue;
-                Rect b=new Rect();window.getBoundsInScreen(b);
-                if(!b.contains(x,y))continue;
-                if(window.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION)return null;
-                AccessibilityNodeInfo root=window.getRoot();if(root==null)return null;
-                try{return search(root,x,y,new int[]{500},0);}finally{root.recycle();}
-            }
-        }catch(RuntimeException e){return null;}
-        finally{for(AccessibilityWindowInfo win:windows)win.recycle();}
-        return null;
-    }
-    private AccessibilityNodeInfo search(AccessibilityNodeInfo n,int x,int y,int[] budget,int depth){
-        if(--budget[0]<0||depth>32||!n.isVisibleToUser())return null;
-        Rect b=new Rect();n.getBoundsInScreen(b);if(!b.contains(x,y))return null;
-        for(int i=n.getChildCount()-1;i>=0&&budget[0]>0;i--){
-            AccessibilityNodeInfo c=n.getChild(i);if(c==null)continue;
-            try{AccessibilityNodeInfo found=search(c,x,y,budget,depth+1);if(found!=null)return found;}finally{c.recycle();}
-        }
-        return n.isEnabled()&&n.isClickable()?AccessibilityNodeInfo.obtain(n):null;
+    private void completeGesture(long id,boolean ok){
+        if(id!=gestureSerial)return;
+        inFlight=false;
+        if(ok){clicks++;cancelled=0;}
+        else if(++cancelled>=3){stop();toast("Android отменил жесты. Эксперимент не поддержан.");return;}
+        if(running)h.postDelayed(tap,Math.max(1,prefs.intervalMs()-(SystemClock.uptimeMillis()-gestureTime)));
     }
     private final Runnable watch=new Runnable(){public void run(){
         if(circle==null)return;
         if(!unlocked()){hideOverlay("Экран заблокирован");return;}
-        if(running&&SystemClock.uptimeMillis()-started>=prefs.limit()*1000L)stop();
+        if(running&&SystemClock.uptimeMillis()-started>=5000)stop();
+        if(inFlight&&SystemClock.uptimeMillis()-gestureTime>900){stop();inFlight=false;gestureSerial++;}
         h.postDelayed(this,50);
     }};
     public void hideOverlay(String why){
-        stop();h.removeCallbacksAndMessages(null);
+        disarm();inFlight=false;gestureSerial++;h.removeCallbacksAndMessages(null);
         if(circle!=null){try{wm.removeViewImmediate(circle);}catch(RuntimeException ignored){}circle=null;}
         if(bar!=null){try{wm.removeViewImmediate(bar);}catch(RuntimeException ignored){}bar=null;}
         getSystemService(NotificationManager.class).cancel(10);message=why;
