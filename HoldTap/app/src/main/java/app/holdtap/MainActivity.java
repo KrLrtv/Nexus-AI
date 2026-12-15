@@ -19,6 +19,8 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.RadioGroup;
+import android.widget.RadioButton;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -60,14 +62,14 @@ public final class MainActivity extends Activity {
             }
             root.setPadding(dp(22)+l,dp(22)+t,dp(22)+r,dp(28)+b); return insets;
         });
-        label(root,"HOLDTAP",12,ACCENT,Typeface.BOLD);
+        label(root,"HOLDTAP · SHIZUKU",12,ACCENT,Typeface.BOLD);
         label(root,"Удерживай.\nНажимай быстрее.",31,TEXT,Typeface.BOLD);
-        TextView lead=label(root,"Плавающая кнопка • Android 8+ • один палец",14,MUTED,Typeface.NORMAL);
+        TextView lead=label(root,"Плавающая кнопка • Android 11+ без компьютера • один палец",14,MUTED,Typeface.NORMAL);
         lead.setPadding(0,dp(8),0,dp(18));
         LinearLayout pre=card(); pre.setGravity(Gravity.CENTER_HORIZONTAL);
         preview=new CircleView(this); preview.editing=false; preview.setEnabled(false);
         pre.addView(preview,new LinearLayout.LayoutParams(dp(prefs.size()),dp(prefs.size())));
-        TextView caption=label(pre,"Нажатия — точно в центр круга",13,MUTED,Typeface.NORMAL);
+        TextView caption=label(pre,"Точка нажатия — под пальцем на круге",13,MUTED,Typeface.NORMAL);
         caption.setGravity(Gravity.CENTER); caption.setPadding(0,dp(12),0,0);
         updatePreview();
         LinearLayout setup=card(); label(setup,"1. Разрешения",19,TEXT,Typeface.BOLD);
@@ -80,21 +82,41 @@ public final class MainActivity extends Activity {
         LinearLayout options=card(); label(options,"2. Настройка кнопки",19,TEXT,Typeface.BOLD);
         slider(options,"Диаметр","size",36,160,prefs.size()," dp");
         slider(options,"Непрозрачность","opacity",15,90,prefs.opacity()," %");
-        slider(options,"Частота","cps",1,30,prefs.cps()," нажатий/с");
+        label(options,"3. Режим на одно удержание",16,TEXT,Typeface.BOLD).setPadding(0,dp(14),0,dp(3));
+        RadioGroup group=new RadioGroup(this);
+        group.setOrientation(RadioGroup.VERTICAL);
+        String[] names={"Непрерывно, пока держу","Ровно 2 нажатия","Ровно 3 нажатия"};
+        int[] values={0,2,3};
+        int selected=0;
+        for(int i=0;i<values.length;i++){
+            RadioButton radio=new RadioButton(this);
+            radio.setId(View.generateViewId());
+            radio.setText(names[i]);
+            radio.setTextSize(15);
+            radio.setTextColor(TEXT);
+            radio.setPadding(dp(6),dp(7),dp(4),dp(7));
+            group.addView(radio);
+            if(prefs.mode()==values[i])selected=radio.getId();
+            final int choice=values[i];
+            radio.setOnClickListener(v -> prefs.set("mode",choice));
+        }
+        options.addView(group);
+        group.check(selected);
+        slider(options,"Интервал","interval_ms",10,1000,prefs.intervalMs()," мс");
         slider(options,"Лимит одного удержания","limit",5,60,prefs.limit()," с");
-        label(options,"Частота — заданная, не гарантированная. Фактическая скорость зависит от Android и приложения.",12,MUTED,Typeface.NORMAL);
+        label(options,"10 мс — запрошенный интервал, а не гарантированные 100 нажатий/с. В режимах 2/3 после последнего нажатия отпусти палец, чтобы начать новую серию.",12,MUTED,Typeface.NORMAL);
         button(root,"Показать кнопку",true,v -> requestShow());
         button(root,"Проверить на счётчике",false,v -> startActivity(new Intent(this,TestActivity.class)));
         LinearLayout help=card(); label(help,"Как пользоваться",18,TEXT,Typeface.BOLD);
-        label(help,"Перемести круг на нужную кнопку другого приложения. Нажми «Готово» на маленькой панели. Удерживай круг одним пальцем — идут клики в его центр. Отпусти — новые клики прекращаются. «Двигать» возвращает режим перемещения, × полностью отключает кнопку.",14,MUTED,Typeface.NORMAL);
+        label(help,"Сначала запусти Shizuku по беспроводной отладке и дай доступ. Выбери режим непрерывно, 2 или 3 нажатия. Перемести полупрозрачную кнопку на цель и нажми «Готово». Зажми точку на кнопке: клики пойдут в эту точку под ней. Отпусти — остановка. Для следующей серии 2/3 полностью отпусти палец. Кнопка × скрывает окно.",14,MUTED,Typeface.NORMAL);
         label(help,"Не удерживай второй палец на экране. Уже отправленный жест может завершиться после отпускания. Сначала проверь работу на счётчике, не на покупках или отправке сообщений.",13,MUTED,Typeface.NORMAL).setPadding(0,dp(12),0,0);
         TextView privacy=label(root,"Локально, без рекламы и аккаунта. Нет разрешения на интернет, запись экрана или чтение содержимого окон. Shizuku используется для определения физического удержания; координаты и события не сохраняются.",12,MUTED,Typeface.NORMAL);
         privacy.setPadding(0,dp(10),0,dp(6));
-        label(root,"0.1.0 • прототип, требуется проверка на устройстве",11,MUTED,Typeface.NORMAL);
+        label(root,"0.4.0 • режимы ∞ / 2 / 3 • без root • Shizuku",11,MUTED,Typeface.NORMAL);
     }
     private void explainAccess() {
         new AlertDialog.Builder(this).setTitle("Доступ для нажатий")
-                .setMessage("Служба HoldTap отправляет короткие касания в центр плавающей кнопки и показывает её поверх окон. Чтение содержимого экрана не запрашивается. В системных настройках выберите HoldTap и включите службу.\n\nЭто чувствительное разрешение: предоставляйте его только приложению, исходному коду которого доверяете.")
+                .setMessage("Служба HoldTap Shizuku отправляет короткие касания в выбранную точку плавающей кнопки и показывает её поверх окон. Чтение содержимого экрана не запрашивается. В системных настройках выберите HoldTap Shizuku и включите службу.\n\nЭто чувствительное разрешение: предоставляйте его только приложению, исходному коду которого доверяете.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Открыть настройки",(d,w) ->
                     startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).show();
     }
@@ -115,7 +137,7 @@ public final class MainActivity extends Activity {
                 toast("Shizuku подключён"); updateStatus();
             } else if (Shizuku.shouldShowRequestPermissionRationale()) {
                 new AlertDialog.Builder(this).setTitle("Доступ запрещён")
-                    .setMessage("Открой Shizuku → Авторизованные приложения → HoldTap и разреши доступ.")
+                    .setMessage("Открой Shizuku → Авторизованные приложения → HoldTap Shizuku и разреши доступ.")
                     .setPositiveButton("Понятно",null).show();
             } else Shizuku.requestPermission(710);
         } catch (RuntimeException e) { toast("Shizuku: "+e.getMessage()); }

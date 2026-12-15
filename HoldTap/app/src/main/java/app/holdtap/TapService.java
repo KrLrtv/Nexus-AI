@@ -36,6 +36,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import app.holdtap.core.HoldGate;
+import app.holdtap.core.TapQuota;
 import rikka.shizuku.Shizuku;
 
 public final class TapService extends AccessibilityService {
@@ -43,6 +44,10 @@ public final class TapService extends AccessibilityService {
     public static final String STOP="app.holdtap.STOP";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final HoldGate gate=new HoldGate();
+    private final TapQuota quota=new TapQuota();
+    // Latch the completed batch until the physical finger is fully lifted.
+    private boolean burstDone;
+    private float tapX,tapY;
     private WindowManager wm;
     private Prefs prefs;
     private CircleView circle;
@@ -98,6 +103,7 @@ public final class TapService extends AccessibilityService {
     @Override protected void onServiceConnected() { super.onServiceConnected(); instance=this; }
     public String status() {
         if (circle!=null) return (editing?"Переместите круг и нажмите «Готово»":gate.reason())
+                +"\nРежим: "+(prefs.mode()==0?"непрерывно":prefs.mode()+" нажатия")
                 +"\nЗавершённых жестов: "+taps+"\n"+sensor;
         return message;
     }
@@ -107,9 +113,9 @@ public final class TapService extends AccessibilityService {
         if (!isUnlocked()) { message="Сначала разблокируйте экран"; return; }
         try {
             if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission()!=PackageManager.PERMISSION_GRANTED) {
-                message="Запустите Shizuku и предоставьте HoldTap доступ."; toast(message); return;
+                message="Запустите Shizuku и предоставьте HoldTap Shizuku доступ."; toast(message); return;
             }
-            wanted=true; ready=false; taps=0; failures=0; epoch++;
+            wanted=true; ready=false; taps=0; failures=0; burstDone=false; epoch++;
             gate.block("Отпустите все пальцы");
             message="Подключение к сенсору…";
             int token=epoch;
@@ -233,7 +239,11 @@ public final class TapService extends AccessibilityService {
         }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (isUnlocked() && ready && !inFlight) gate.request(SystemClock.uptimeMillis());
+                if (isUnlocked() && ready && !inFlight) {
+                    // Physical tap location on the overlay, not its center.
+                    tapX=e.getRawX(); tapY=e.getRawY();
+                    gate.request(SystemClock.uptimeMillis());
+                }
                 syncLoop(); return true;
             case MotionEvent.ACTION_UP:
                 gate.touchUp(); syncLoop(); v.performClick(); return true;
@@ -253,17 +263,22 @@ public final class TapService extends AccessibilityService {
         if (!editing) { savePosition(); toast("Удерживайте круг. Отпускание останавливает клики."); }
     }
     private void syncLoop() {
-        boolean shouldRun=wanted && ready && !editing && circle!=null && gate.running();
+        boolean physicallyHolding=gate.running();
+        if (!physicallyHolding) burstDone=false;
+        boolean shouldRun=wanted && ready && !editing && circle!=null && physicallyHolding && !burstDone;
         if (shouldRun && !loop) {
-            loop=true; failures=0;
+            loop=true; failures=0; quota.begin(prefs.mode());
             // Make the button non-touchable BEFORE injecting into its center.
             setPassThrough(true);
             // Allow two display traversals for the new window input region to take effect.
             main.postDelayed(tap,50);
         } else if (!shouldRun && loop) {
             loop=false; main.removeCallbacks(tap);
-            if (!inFlight) setPassThrough(false);
+            if (!inFlight && !physicallyHolding) setPassThrough(false);
         }
+        // Keep the circle untouchable after the 2/3-tap quota until physical
+        // release, so a held finger cannot accidentally start another series.
+        if (!physicallyHolding && !inFlight) setPassThrough(false);
         if (circle!=null) { circle.running=loop; circle.invalidate(); }
     }
     private void setPassThrough(boolean enabled) {
@@ -279,9 +294,8 @@ public final class TapService extends AccessibilityService {
             if (!isUnlocked()) { hideOverlay("Экран заблокирован"); return; }
             gate.tick(SystemClock.uptimeMillis(),prefs.limit()*1000L); syncLoop();
             if (!loop) return;
-            int[] at=new int[2]; circle.getLocationOnScreen(at);
-            float x=at[0]+circle.getWidth()/2f, y=at[1]+circle.getHeight()/2f;
-            Path path=new Path(); path.moveTo(x,y);
+            // Use the physical finger's first-down coordinates on the circle.
+            Path path=new Path(); path.moveTo(tapX,tapY);
             GestureDescription gesture=new GestureDescription.Builder()
                     .addStroke(new GestureDescription.StrokeDescription(path,0,8)).build();
             inFlight=true; tapStarted=SystemClock.uptimeMillis(); long serial=++gestureSerial;
@@ -301,14 +315,17 @@ public final class TapService extends AccessibilityService {
     private void finishGesture(long serial,boolean completed) {
         if (serial!=gestureSerial || destroyed) return;
         inFlight=false;
-        if (completed) { taps++; failures=0; } else failures++;
+        if (completed) {
+            taps++; failures=0; quota.completed();
+            if (!quota.canSend()) burstDone=true;
+        } else failures++;
         if (failures>=12) gate.block("Жесты отменяются. Держите палец неподвижно.");
         syncLoop();
         if (loop) {
-            long interval=Math.max(33,1000L/prefs.cps());
+            long interval=prefs.intervalMs();
             long delay=Math.max(0,interval-(SystemClock.uptimeMillis()-tapStarted));
             main.postDelayed(tap,delay);
-        } else setPassThrough(false);
+        } else if (!gate.running()) setPassThrough(false);
     }
     private final Runnable watchdog=new Runnable() {
         @Override public void run() {
@@ -322,7 +339,7 @@ public final class TapService extends AccessibilityService {
     };
     public void hideOverlay(String why) {
         wanted=false; ready=false; epoch++; gestureSerial++;
-        gate.block(why); loop=false; inFlight=false;
+        gate.block(why); loop=false; inFlight=false; burstDone=false;
         main.removeCallbacks(tap); main.removeCallbacks(watchdog);
         if (circle!=null) { try { wm.removeViewImmediate(circle); } catch (RuntimeException ignored) {} circle=null; }
         if (bar!=null) { try { wm.removeViewImmediate(bar); } catch (RuntimeException ignored) {} bar=null; }
@@ -378,8 +395,8 @@ public final class TapService extends AccessibilityService {
         PendingIntent pi=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent ps=PendingIntent.getBroadcast(this,1,stop,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n=new Notification.Builder(this,"holdtap").setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("HoldTap • плавающая кнопка")
-                .setContentText("Только удержание • открыть настройки или остановить")
+                .setContentTitle("HoldTap Shizuku • автоклик")
+                .setContentText("Удержание • режимы ∞ / 2 / 3 • остановить")
                 .setContentIntent(pi).setOngoing(true)
                 .addAction(new Notification.Action.Builder(null,"Остановить",ps).build()).build();
         try { getSystemService(NotificationManager.class).notify(10,n); } catch (SecurityException ignored) {}

@@ -81,6 +81,19 @@ public final class CoreTests {
         g.block("screen off"); g.frame(13030,13030,new int[]{17});
         check(!g.running(),"manual interruption cannot resume while finger stays down");
         g.frame(13040,13040,new int[0]); check(g.state()==HoldGate.State.IDLE,"release rearms after interruption");
+        TapQuota q=new TapQuota();
+        for (int mode : new int[]{0,2,3}) {
+            q.begin(mode);
+            check(q.canSend(),"mode "+mode+" starts eligible");
+            q.completed(); check(q.count()==1,"mode "+mode+" counts first completed tap");
+            q.completed(); check(mode==0||mode==3 ? q.canSend():!q.canSend(),"mode "+mode+" after two taps");
+            q.completed(); check(mode==0 ? q.canSend():!q.canSend(),"mode "+mode+" after three taps");
+            q.completed(); check(mode==0||q.count()==mode,"mode "+mode+" never exceeds its quota");
+        }
+        q.begin(3); q.completed(); q.begin(2);
+        check(q.count()==0 && q.canSend(),"new physical hold resets the quota");
+        try {q.begin(8); throw new AssertionError("Invalid mode accepted");}
+        catch(IllegalArgumentException expected){check(true,"invalid mode rejected");}
         System.out.println("\n"+checks+" checks passed.");
     }
 }
