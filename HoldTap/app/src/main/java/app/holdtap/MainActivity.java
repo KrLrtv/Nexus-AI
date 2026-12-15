@@ -79,10 +79,10 @@ public final class MainActivity extends Activity {
         button(root,"Проверить на счётчике",false,v -> startActivity(new Intent(this,TestActivity.class)));
         LinearLayout help=card(); label(help,"Как пользоваться",18,TEXT,Typeface.BOLD);
         label(help,"Перемести круг на точку, нажми «Готово» и удерживай палец в круге. Служба попробует перехватывать физическое касание через TouchInteractionController и отправлять искусственные нажатия. Если интерфейс перестал реагировать, нажми «Двигать», × или выключи службу специальных возможностей.",14,MUTED,Typeface.NORMAL);
-        label(help,"Эксперимент для Android 13+. Режим перехвата может мешать обычным касаниям, а искусственные нажатия могут отменяться. Лимит удержания 5 секунд. Проверяй только на встроенном счётчике.",13,MUTED,Typeface.NORMAL).setPadding(0,dp(12),0,0);
+        label(help,"Два касания планируются одним жестом Android, даже если удержание прервётся. Эксперимент для Android 13+. Режим перехвата может мешать обычным касаниям, а искусственные нажатия могут отменяться. Лимит удержания 5 секунд. Проверяй только на встроенном счётчике.",13,MUTED,Typeface.NORMAL).setPadding(0,dp(12),0,0);
         TextView privacy=label(root,"Не используется Shizuku, root, интернет или запись экрана. В экспериментальном режиме ОС может перехватывать физические касания по всему экрану; касания вне круга передаются обычным приложениям через системный контроллер.",12,MUTED,Typeface.NORMAL);
         privacy.setPadding(0,dp(10),0,dp(6));
-        label(root,"0.3.0-probe • эксперимент • Android 13+",11,MUTED,Typeface.NORMAL);
+        label(root,"0.3.1 • 2 касания одним жестом • Android 13+",11,MUTED,Typeface.NORMAL);
     }
     private void explainAccess() {
         new AlertDialog.Builder(this).setTitle("Доступ для нажатий")

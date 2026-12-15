@@ -6,8 +6,8 @@ android {
         applicationId 'app.holdtap.probe'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.3.0-probe'
+        versionCode 5
+        versionName '0.3.1-doubletap'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

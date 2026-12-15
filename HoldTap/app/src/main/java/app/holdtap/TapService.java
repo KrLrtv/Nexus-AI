@@ -46,7 +46,7 @@ public final class TapService extends AccessibilityService {
     }
     @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;}
     public boolean isShowing(){return circle!=null;}
-    public String status(){return circle==null?message:(editing?"Переместите круг":running?"Эксперимент: жесты":"Касания отслеживаются")+"\nОтправлено жестов: "+clicks;}
+    public String status(){return circle==null?message:(editing?"Переместите круг":running?"Отправка двойных касаний":"Касания отслеживаются")+"\nОтправлено касаний: "+clicks;}
     public void showOverlay(){
         if(circle!=null||!unlocked())return;
         try{
@@ -192,8 +192,15 @@ public final class TapService extends AccessibilityService {
         if(!unlocked()||before-started>=5000){stop();return;}
         if(intersectsBar()){stop();return;}
         Path path=new Path();path.moveTo(targetX,targetY);
+        // One dispatchGesture invocation with two *sequential* independent
+        // down/up strokes. Android cancels the real finger when injection starts,
+        // but the second tap is queued inside the same gesture.
+        // Match Android CTS multiTap: tap timeout + 40ms inter-stroke gap.
+        final long tapDuration=ViewConfiguration.getTapTimeout();
         GestureDescription g=new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(path,0,10)).build();
+            .addStroke(new GestureDescription.StrokeDescription(path,0,tapDuration))
+            .addStroke(new GestureDescription.StrokeDescription(path,tapDuration+40,tapDuration))
+            .build();
         final long id=++gestureSerial;
         inFlight=true;gestureTime=before;
         try{
@@ -207,7 +214,7 @@ public final class TapService extends AccessibilityService {
     private void completeGesture(long id,boolean ok){
         if(id!=gestureSerial)return;
         inFlight=false;
-        if(ok){clicks++;cancelled=0;}
+        if(ok){clicks+=2;cancelled=0;}
         else if(++cancelled>=3){stop();toast("Android отменил жесты. Эксперимент не поддержан.");return;}
         if(running)h.postDelayed(tap,Math.max(1,prefs.intervalMs()-(SystemClock.uptimeMillis()-gestureTime)));
     }
