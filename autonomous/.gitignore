@@ -1,0 +1,9 @@
+build*/
+*.local
+*.p12
+*.jks
+*.apk
+*.elf
+*.bin
+*.nxo
+__pycache__/
