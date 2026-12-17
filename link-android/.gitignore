@@ -1,0 +1,11 @@
+build-*/
+candidate/
+requested.json
+ci-device.apk*
+__pycache__/
+*.jks
+*.p12
+*.keystore
+*.apk
+*.nxs
+local.properties

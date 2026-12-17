@@ -1,0 +1,70 @@
+name: NEXUS Link candidate
+'on':
+  workflow_dispatch:
+    inputs:
+      budget_checked:
+        description: "Бесплатный бюджет и лимит расходов проверены владельцем"
+        type: boolean
+        default: false
+        required: true
+      emulator:
+        description: "Дополнительно запустить Android 16 в KVM"
+        type: boolean
+        default: false
+      proposal:
+        description: "JSON из NEXUS без личных данных или []"
+        type: string
+        default: "[]"
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: nexus-link-candidate
+  cancel-in-progress: true
+jobs:
+  verify:
+    if: inputs.budget_checked && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: link-android
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate data
+        env:
+          PROPOSAL: ${{ inputs.proposal }}
+        run: python3 ci/prepare.py
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;34.0.0" "build-tools;36.0.0" "sources;android-35"
+      - name: Generate and test Link
+        shell: pwsh
+        run: ./build.ps1 -sdk $env:ANDROID_HOME -jdk $env:JAVA_HOME -python python3 -proposal requested.json
+      - name: Verify the output
+        run: python3 ci/check.py
+      - name: UI smoke test
+        if: inputs.emulator
+        run: python3 ci/emulate.py
+      - name: Save review files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nexus-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: link-android/candidate/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Diagnostics
+        if: failure() && inputs.emulator
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nexus-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: link-android/candidate/*.png
+          if-no-files-found: ignore
+          retention-days: 1
+
