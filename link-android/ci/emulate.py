@@ -19,11 +19,15 @@ def main():
         run('keytool','-genkeypair','-keystore',ks,'-storepass:env','ONE_TIME_PASS','-alias','ci','-keyalg','RSA','-keysize','2048','-validity','2','-dname','CN=Nexus-CI-Only',env=env)
         run('apksigner','sign','--ks',ks,'--ks-pass','env:ONE_TIME_PASS','--out','ci-device.apk','candidate/NEXUS-unsigned.apk',env=env)
     run('adb','start-server')
-    emu=subprocess.Popen(['emulator','-avd','NexusCI','-port','5562','-no-window','-no-audio','-no-snapshot','-no-boot-anim','-no-metrics','-gpu','swiftshader','-accel','on'],stdout=subprocess.DEVNULL)
+    run('df','-h',str(Path.home()))
+    run('emulator','-accel-check')
+    run('emulator','-list-avds')
+    os.environ['ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL']='5'
+    emu=subprocess.Popen(['emulator','-avd','NexusCI','-port','5562','-no-window','-no-audio','-no-snapshot','-no-boot-anim','-gpu','swiftshader_indirect','-camera-back','none','-memory','2048','-cores','2','-feature','-Vulkan'],stdout=None)
     try:
         until=time.monotonic()+240
         while time.monotonic()<until:
-            if emu.poll() is not None:raise RuntimeError('Emulator closed')
+            if emu.poll() is not None:raise RuntimeError(f'Emulator closed: {emu.returncode}')
             try:
                 if smoke.shell('getprop','sys.boot_completed').strip()=='1':break
             except subprocess.SubprocessError:pass

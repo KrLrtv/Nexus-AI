@@ -11,7 +11,9 @@ def screen(name):
     if not data.startswith(b'\x89PNG'):raise RuntimeError('invalid screenshot')
     (out/(name+'.png')).write_bytes(data)
 def locate(label,click=False):
-    end=time.monotonic()+60
+    print("Looking for",label,flush=True)
+    root=ET.Element("empty")
+    end=time.monotonic()+50
     while time.monotonic()<end:
         time.sleep(.5)
         if 'dumped' not in shell('uiautomator','dump','/sdcard/nexus-ui.xml'):continue
@@ -22,10 +24,15 @@ def locate(label,click=False):
                 l,t,r,b=map(int,re.findall(r'\d+',e.get('bounds')))
                 shell('input','tap',str((l+r)//2),str((t+b)//2))
             return
+    print('Visible labels:',[e.get('text','')[:50] for e in root.iter('node') if e.get('text')][:25],flush=True)
+    print(shell('logcat','-d','-b','crash')[-2000:])
     screen('failure')
     raise RuntimeError('Missing UI: '+label)
 def main():
     if shell('getprop','ro.kernel.qemu').strip()!='1' or shell('getprop','ro.build.version.sdk').strip()!='36':raise RuntimeError('Unexpected target')
+    shell('settings','put','global','window_animation_scale','0')
+    shell('settings','put','global','transition_animation_scale','0')
+    shell('settings','put','global','animator_duration_scale','0')
     if 'Success' not in adb('install','-r','ci-device.apk'):raise RuntimeError('Install failed')
     for theme in ['no','yes']:
         shell('cmd','uimode','night',theme)
