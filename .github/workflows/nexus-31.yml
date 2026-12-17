@@ -21,8 +21,9 @@ jobs:
       - name: Test USB retry policy on JVM
         run: |
           set -eu
-          javac -encoding UTF-8 -d checks-out fixture/link-android/app/src/main/java/app/nexus/mobile/Protocol.java autonomous/UsbProbe.java autonomous/ProbeCheck.java
+          javac -encoding UTF-8 -d checks-out fixture/link-android/app/src/main/java/app/nexus/mobile/Protocol.java autonomous/UsbProbe.java autonomous/ProbeCheck.java autonomous/EspRom.java autonomous/tests/RomCheck.java
           java -cp checks-out app.nexus.mobile.ProbeCheck
+          java -cp checks-out app.nexus.mobile.RomCheck
       - name: Verify the settings screen on the public legacy interface
         run: |
           set -eu

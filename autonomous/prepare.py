@@ -134,17 +134,9 @@ if usb:
  shutil.copyfile(Path(__file__).with_name('UsbProbe.java'),m/'UsbProbe.java')
  edit(p/'build.ps1',"'EspRom','UsbSetup'","'EspRom','UsbProbe','UsbSetup'")
  f=m/'EspRom.java'
- edit(f,'    private int pos,len;', '    private int pos,len,operation,block=-1;')
- edit(f,'throw new Problem("Стик не ответил загрузчику по USB.");','throw new UsbProbe.Timeout(operation,block);')
- edit(f,'        byte[] head=ByteBuffer.', '''        operation=op;
-        block=op==3?ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).getInt(4):-1;
-        byte[] head=ByteBuffer.''')
- edit(f,'catch(Problem retry){pos=len=0;}','catch(Problem|UsbProbe.Timeout retry){pos=len=0;}')
- edit(f,'if(!synced)throw new Problem("Не удалось войти в загрузчик. Запись не началась. Проверь OTG и кабель передачи данных.");','''if(!synced)throw new UsbProbe.Timeout(8,-1);
-        // ROM returns multiple SYNC replies. Drain them before requesting the first register.
-        pos=len=0;
-        for(int i=0;i<16&&port.receive(pending,40)>0;i++){}''')
- edit(f,'           port.sendBytes(new byte[]{82});','           operation=82;block=n;\n           port.sendBytes(new byte[]{82});')
+ if 'void start()throws Exception' not in read(f) or '415b3eb2605c092815dd036dca779c12341619400d023b45dc1d65a3e18ac876' not in read(f):
+  raise ValueError('Different installer, inspect before applying')
+ shutil.copyfile(Path(__file__).with_name('EspRom.java'),f)
  f=m/'UsbLink.java'
  s=read(f)
  sub('                            Restore.Mode confirmed,String ssid,String pass,String radio)throws Exception{','        if(!find(usb)', '''                            Restore.Mode confirmed,String ssid,String pass,String radio,int[] checkedSpeed)throws Exception{
