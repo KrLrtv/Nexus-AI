@@ -12,7 +12,14 @@ def main():
     run('sudo','setfacl','-m',f'u:{os.getuid()}:rw','/dev/kvm')
     image="system-images;android-36;google_apis;x86_64"
     run('sdkmanager','platform-tools','emulator',image)
-    run('avdmanager','create','avd','--name','NexusCI','--package',image,'--device','pixel_6','--force',input=b'no\n')
+    home=Path(os.environ['RUNNER_TEMP'])/'nexus-android'
+    avd=home/'avd'
+    avd.mkdir(parents=True,exist_ok=True)
+    os.environ.update(ANDROID_USER_HOME=str(home),ANDROID_EMULATOR_HOME=str(home),ANDROID_AVD_HOME=str(avd))
+    run('avdmanager','create','avd','--name','NexusCI','--package',image,'--device','pixel_6','--path',str(avd/'NexusCI.avd'),'--force',input=b'no\n')
+    config=avd/'NexusCI.avd'/'config.ini'
+    if not config.is_file():raise RuntimeError('Missing generated AVD configuration')
+    (avd/'NexusCI.ini').write_text('avd.ini.encoding=UTF-8\npath='+str(config.parent)+'\ntarget=android-36\n')
     with tempfile.TemporaryDirectory() as tmp:
         env=dict(os.environ,ONE_TIME_PASS=secrets.token_hex(24))
         ks=tmp+'/ci.p12'
