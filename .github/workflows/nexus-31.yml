@@ -13,26 +13,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 6b5426c08bb957af497dfa9aa8a5c939717f012b
-          path: fixture
-          persist-credentials: false
       - name: Test USB retry policy on JVM
         run: |
           set -eu
-          javac -encoding UTF-8 -d checks-out fixture/link-android/app/src/main/java/app/nexus/mobile/Protocol.java autonomous/UsbProbe.java autonomous/ProbeCheck.java autonomous/EspRom.java autonomous/tests/RomCheck.java
+          javac -encoding UTF-8 -d checks-out autonomous/link31/app/src/main/java/app/nexus/mobile/Protocol.java autonomous/UsbProbe.java autonomous/ProbeCheck.java autonomous/EspRom.java autonomous/tests/RomCheck.java
           java -cp checks-out app.nexus.mobile.ProbeCheck
           java -cp checks-out app.nexus.mobile.RomCheck
-      - name: Verify the settings screen on the public legacy interface
+      - name: Compile complete Link 3.1 Android sources with the USB installer
         run: |
           set -eu
-          python3 autonomous/prepare.py fixture/link-android ui-check --ui-fixture
+          diff -Z autonomous/EspRom.java autonomous/link31/app/src/main/java/app/nexus/mobile/EspRom.java
+          diff -Z autonomous/UsbProbe.java autonomous/link31/app/src/main/java/app/nexus/mobile/UsbProbe.java
           sdk="$ANDROID_HOME/platforms/android-35/android.jar"
           if ! test -f "$sdk"; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"; fi
-          find ui-check/app/src/main/java -name '*.java' -print > sources.txt
+          find autonomous/link31/app/src/main/java -name '*.java' -print > sources.txt
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$sdk" -d screen-out @sources.txt
-          test ! -f screen-out/app/nexus/mobile/Installer.class
+          test -f screen-out/app/nexus/mobile/Installer.class
           test -f screen-out/app/nexus/mobile/MainActivity.class
           test -f screen-out/app/nexus/lab/MainActivity.class
       - name: Compile matching phone and firmware profile formats with a synthetic order
