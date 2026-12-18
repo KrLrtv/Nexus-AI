@@ -45,3 +45,5 @@ jobs:
           javac -d checks-out generated/Pulse.java
           printf '%s\n' '#include <stdint.h>' '#include "Profile.h"' 'static_assert(profile[0]==16);' 'static_assert((profileTag[0]|profileTag[1]|profileTag[2])!=0);' | g++ -Igenerated -std=c++17 -x c++ -fsyntax-only -
           printf '%s\n' '#include <stdint.h>' '#include "Profile.h"' 'static_assert((profileTag[0]|profileTag[1]|profileTag[2])==0);' | g++ -Iautonomous/firmware/Nexus20 -std=c++17 -x c++ -fsyntax-only -
+      - name: Check release verifier with disposable credentials and synthetic metadata only
+        run: /usr/bin/python3 autonomous/check_release.py
